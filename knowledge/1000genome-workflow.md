@@ -92,16 +92,16 @@ The pre-built data container includes VCF files (~250K rows/chr for chr1-10), SI
 
 | Region | Chr | Coordinates | Size | Disease Association |
 |--------|-----|-------------|------|---------------------|
-| **HLA** | 6 | 28477797–33448354 | ~5 Mb | Immune function, autoimmune |
-| **BRCA1** | 17 | 41196312–41277500 | ~81 kb | Breast/ovarian cancer |
-| **BRCA2** | 13 | 32889617–32973809 | ~84 kb | Breast/ovarian cancer |
-| **APOE** | 19 | 45409039–45412650 | ~3.6 kb | Alzheimer's disease |
-| **CYP2D6** | 22 | 42518900–42528000 | ~9 kb | Drug metabolism |
-| **HBB** | 11 | 5246696–5248301 | ~1.6 kb | Sickle cell disease |
-| **CFTR** | 7 | 117120017–117308719 | ~189 kb | Cystic fibrosis |
-| **TP53** | 17 | 7571720–7590868 | ~19 kb | Cancer |
+| **HLA** | 6 | 28477797-33448354 | ~5 Mb | Immune function, autoimmune |
+| **BRCA1** | 17 | 41196312-41277500 | ~81 kb | Breast/ovarian cancer |
+| **BRCA2** | 13 | 32889617-32973809 | ~84 kb | Breast/ovarian cancer |
+| **APOE** | 19 | 45409039-45412650 | ~3.6 kb | Alzheimer's disease |
+| **CYP2D6** | 22 | 42518900-42528000 | ~9 kb | Drug metabolism |
+| **HBB** | 11 | 5246696-5248301 | ~1.6 kb | Sickle cell disease, beta-thalassemia (variants within the gene; promoter variants excluded) |
+| **CFTR** | 7 | 117120017-117308719 | ~189 kb | Cystic fibrosis |
+| **TP53** | 17 | 7571720-7590868 | ~19 kb | Cancer |
 
-BRCA1, BRCA2, APOE, HBB, CFTR and TP53 each cover the gene's transcribed extent in NCBI Gene annotation release 105 on GRCh37: exons, introns and UTRs, without promoter or flanking sequence. CYP2D6 is a padded window around the gene. HLA is the MHC region.
+Coordinates are 1-based and inclusive. BRCA1, BRCA2, APOE, HBB, CFTR and TP53 each cover the gene's transcribed extent in NCBI Gene annotation release 105 on GRCh37.p13 (GCF_000001405.25): exons, introns and UTRs, without promoter or flanking sequence. Variants upstream of the transcription start, such as HBB promoter variants, lie outside the region. Later NCBI annotations of GRCh37 (105.20220307, RS_2024_09) give different extents for all six genes, so compare these coordinates with release 105. CYP2D6 is a padded window around the gene. HLA is the MHC region.
 
 ## Parallelism Presets
 
