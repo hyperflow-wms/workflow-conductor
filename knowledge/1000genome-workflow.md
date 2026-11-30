@@ -93,13 +93,15 @@ The pre-built data container includes VCF files (~250K rows/chr for chr1-10), SI
 | Region | Chr | Coordinates | Size | Disease Association |
 |--------|-----|-------------|------|---------------------|
 | **HLA** | 6 | 28477797–33448354 | ~5 Mb | Immune function, autoimmune |
-| **BRCA1** | 17 | 43044295–43125483 | ~81 kb | Breast/ovarian cancer |
-| **BRCA2** | 13 | 32315086–32400266 | ~85 kb | Breast/ovarian cancer |
-| **APOE** | 19 | 44905796–44909393 | ~3.6 kb | Alzheimer's disease |
+| **BRCA1** | 17 | 41196312–41277500 | ~81 kb | Breast/ovarian cancer |
+| **BRCA2** | 13 | 32889617–32973809 | ~84 kb | Breast/ovarian cancer |
+| **APOE** | 19 | 45409039–45412650 | ~3.6 kb | Alzheimer's disease |
 | **CYP2D6** | 22 | 42518900–42528000 | ~9 kb | Drug metabolism |
-| **HBB** | 11 | 5225464–5229395 | ~4 kb | Sickle cell disease |
-| **CFTR** | 7 | 117120017–117308718 | ~189 kb | Cystic fibrosis |
-| **TP53** | 17 | 7668421–7687490 | ~19 kb | Cancer |
+| **HBB** | 11 | 5246696–5248301 | ~1.6 kb | Sickle cell disease |
+| **CFTR** | 7 | 117120017–117308719 | ~189 kb | Cystic fibrosis |
+| **TP53** | 17 | 7571720–7590868 | ~19 kb | Cancer |
+
+BRCA1, BRCA2, APOE, HBB, CFTR and TP53 each cover the gene's transcribed extent in NCBI Gene annotation release 105 on GRCh37: exons, introns and UTRs, without promoter or flanking sequence. CYP2D6 is a padded window around the gene. HLA is the MHC region.
 
 ## Parallelism Presets
 
