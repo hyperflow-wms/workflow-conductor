@@ -105,13 +105,15 @@ Coordinates are 1-based and inclusive. BRCA1, BRCA2, APOE, HBB, CFTR and TP53 ea
 
 ## Parallelism Presets
 
-| Preset | Jobs/chromosome | Use case |
-|--------|-----------------|----------|
-| small | 10 | Testing, small regions |
-| medium/moderate | 50 | Standard analysis |
-| large | 250 | Full genome |
+The individuals stage of each chromosome is split into at most `ind_jobs` tasks. The composer computes `ind_jobs` from the variant count V, the cores C of the compute environment, a memory budget per task, and I, the number of sample names in its bundled lists for the requested populations (EUR 664, AFR 1011, ALL 3500). I is larger than the sample counts in the Populations table, and a sample that belongs to two requested populations counts twice. Each task gets V·I/C units of work (variants times individuals), raised to at least 10^7 and lowered to what fits the budget; the composer estimates a task's memory as 12 MB plus 1.2 MB per 10^6 units. `ind_jobs` is V·I divided by the work per task, rounded up. `generate_workflow` caps a requested `ind_jobs` at this value for each chromosome and never raises it.
 
-**Adaptive parallelism:** When vCPUs are specified, targets ~25,000 variants per task with bounds of 1.5×–5× the vCPU count.
+| Preset | Memory budget per task |
+|--------|------------------------|
+| small | 256 MB |
+| medium | 512 MB |
+| large | 1024 MB |
+
+The compute environment is a fixed profile, not measured from the cluster: `local`, the default of the MCP tools, has 16 vCPUs and 31 GiB; `aws` and `gcp` have 8 vCPUs and 32 GiB. Each profile uses the medium budget unless `generate_workflow` is given a preset. The variables `G1KWF_VCPUS`, `G1KWF_HOST_MEM_MB` and `G1KWF_MEM_BUDGET_MB` in the MCP server's environment override the profile. C is the vCPU count minus one core for the engine.
 
 ## Docker Images
 
@@ -119,7 +121,7 @@ Coordinates are 1-based and inclusive. BRCA1, BRCA2, APOE, HBB, CFTR and TP53 ea
 |-------|-----|-------------|
 | `hyperflowwms/1000genome-worker` | `1.0-je1.3.4` | HyperFlow worker with job-executor |
 | `hyperflowwms/1000genome-data` | `1.0` | Input data (~1.7 GB) |
-| `hyperflowwms/1000genome-mcp` | `2.0` | MCP server (Workflow Composer) |
+| `hyperflowwms/1000genome-mcp` | `2.4` | MCP server (Workflow Composer) |
 | `hyperflowwms/hyperflow` | `latest` | HyperFlow engine |
 
 ## MCP Tools (Workflow Composer)
