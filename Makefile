@@ -161,7 +161,7 @@ docker-pull-images: ## Pull all required Docker images
 	docker pull hyperflowwms/hyperflow:latest
 	docker pull hyperflowwms/1000genome-worker:1.1-latest
 	docker pull hyperflowwms/1000genome-data:1.0
-	docker pull hyperflowwms/1000genome-mcp:2.3
+	docker pull hyperflowwms/1000genome-mcp:2.4
 	docker pull broadinstitute/gatk:4.4.0.0
 
 # --- k3s Cluster (VM) ---
@@ -182,7 +182,7 @@ k3s-pull-images: ## Pre-pull images into k3s containerd
 	@for img in hyperflowwms/hyperflow:latest \
 	            hyperflowwms/1000genome-worker:1.1-latest \
 	            hyperflowwms/1000genome-data:1.0 \
-	            hyperflowwms/1000genome-mcp:2.3 \
+	            hyperflowwms/1000genome-mcp:2.4 \
 	            broadinstitute/gatk:4.4.0.0; do \
 		if sudo k3s crictl images --no-trunc 2>/dev/null | grep -q "$$(echo $$img | cut -d: -f1)"; then \
 			echo "Already present: $$img"; \
