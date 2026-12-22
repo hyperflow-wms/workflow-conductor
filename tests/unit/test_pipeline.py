@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.unit.test_data_preparation import BRCA1, TP53, _region_step
 from workflow_conductor.app import run_pipeline
 from workflow_conductor.config import ConductorSettings
-from workflow_conductor.models import PipelineStatus, UserResponse
+from workflow_conductor.models import PipelinePhase, PipelineStatus, UserResponse
 
 
 class TestRunPipeline:
@@ -220,3 +221,48 @@ class TestRunPipeline:
         assert "routing" in phase_names
         assert "planning" in phase_names
         assert "validation" in phase_names
+
+    @pytest.mark.asyncio
+    async def test_dry_run_fails_in_planning_on_regions_sharing_a_chromosome(
+        self,
+    ) -> None:
+        """BRCA1 and TP53 lie on chromosome 17: the run fails before Gate 1."""
+        mock_llm = AsyncMock()
+        mock_llm.generate_str.return_value = json.dumps(
+            {
+                "description": "BRCA1 and TP53 analysis",
+                "chromosomes": ["17"],
+                "populations": ["EUR"],
+                "data_preparation": {
+                    "steps": [
+                        _region_step(BRCA1, "brca1"),
+                        _region_step(TP53, "tp53"),
+                    ]
+                },
+            }
+        )
+        history_mock = MagicMock()
+        history_mock.get.return_value = []
+        mock_llm.history = history_mock
+
+        mock_agent = MagicMock()
+        mock_agent.__aenter__ = AsyncMock(return_value=mock_agent)
+        mock_agent.__aexit__ = AsyncMock(return_value=False)
+        mock_agent.attach_llm = AsyncMock(return_value=mock_llm)
+
+        with patch(
+            "workflow_conductor.phases.planning.Agent",
+            return_value=mock_agent,
+        ):
+            state = await run_pipeline(
+                "Compare BRCA1 and TP53 in EUR",
+                ConductorSettings(),
+                dry_run=True,
+                auto_approve=True,
+            )
+
+        assert state.status == PipelineStatus.FAILED
+        assert state.current_phase == PipelinePhase.PLANNING
+        assert [r.phase.value for r in state.phase_results] == ["routing", "planning"]
+        assert "share a chromosome" in (state.phase_results[-1].error or "")
+        assert state.user_approved_plan is False

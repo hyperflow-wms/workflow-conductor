@@ -2,6 +2,11 @@
 
 Uses mcp-agent's Agent + AugmentedLLM to call the Workflow Composer's
 MCP tools (plan_workflow, estimate_variants, etc.) and produce a WorkflowPlan.
+
+The workflow analyses one VCF file per chromosome, so planning stops when
+two requested regions of the plan lie on one chromosome. This happens
+before the validation gate and in a dry run. Data preparation later stops
+when a requested region's file is not the one scanned for its chromosome.
 """
 
 from __future__ import annotations
@@ -18,6 +23,10 @@ from mcp_agent.workflows.llm.augmented_llm import RequestParams
 from mcp_agent.workflows.llm.augmented_llm_anthropic import AnthropicAugmentedLLM
 
 from workflow_conductor.models import PipelineState, WorkflowPlan
+from workflow_conductor.phases.data_preparation import (
+    _check_one_region_per_chromosome,
+    _requested_regions,
+)
 
 if TYPE_CHECKING:
     from workflow_conductor.config import ConductorSettings
@@ -211,7 +220,8 @@ async def run_planning_phase(
 
     Creates an Agent connected to the workflow-composer MCP server,
     attaches an LLM (Anthropic or Google based on config), and
-    generates a workflow plan.
+    generates a workflow plan. Raises ValueError when two requested
+    regions of the plan lie on one chromosome.
     """
     provider = settings.llm.default_provider
     llm_class = _get_llm_class(provider)
@@ -270,9 +280,11 @@ async def run_planning_phase(
     download_commands: list[str] = []
     for step in dp.get("steps", []):
         download_commands.extend(step.get("commands", []))
-    # Fallback: use download_commands extracted from LLM history
+    # Fallback: use download_commands extracted from LLM history, with the
+    # steps of the history plan they come from
     if not download_commands and history_data.get("download_commands"):
         download_commands = history_data["download_commands"]
+        dp = history_data["raw_plan"]["data_preparation"]
         logger.info(
             "Using %d download commands from history fallback",
             len(download_commands),
@@ -324,5 +336,9 @@ async def run_planning_phase(
     }
 
     state.add_conversation("assistant", response)
+
+    # The workflow analyses one VCF file per chromosome, so each requested
+    # region needs a chromosome of its own.
+    _check_one_region_per_chromosome(_requested_regions(dp))
 
     return state

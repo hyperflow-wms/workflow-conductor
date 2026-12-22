@@ -59,6 +59,8 @@ tabix -h https://ftp.1000genomes.ebi.ac.uk/.../ALL.chr6.vcf.gz 6:28477797-334483
 tabix -p vcf region.vcf.gz
 ```
 
+The conductor's data preparation phase runs the plan's tabix commands in a Kubernetes Job. Each command writes one region to its own uncompressed VCF file, such as `tabix -h <url> 17:41196312-41277500 > ALL.chr17.brca1.vcf`. The conductor then analyses one VCF file per chromosome, so a run holds at most one region per chromosome. The planning phase stops the run with an error when two requested regions lie on one chromosome, such as BRCA1 and TP53 on chromosome 17, and names each of them. It does so before the plan is shown for approval (Gate 1) and also in a dry run; request such regions in separate runs. After the download, data preparation scans one VCF file for each chromosome of the plan. When the scan finds no VCF file at all, the phase stops with the error "No chromosome data could be scanned from VCF files", which names no region. Otherwise, when a requested region's file is not the VCF file scanned for its chromosome, it stops with an error that names each such region: the download did not produce the file, the plan's chromosome list lacks the region's chromosome, or the scan found another file for that chromosome.
+
 ### Data Sources
 
 | Source | URL | Best for |
@@ -159,13 +161,13 @@ When the Workflow Composer creates an initial plan (Phase 2), it knows *which* f
 ```
 Phase 2: PLAN        → Composer creates advisory plan (ind_jobs from estimated variant counts + fixed profile)
 Phase 5: PROVISION   → Data downloaded to shared NFS volume on the K8s cluster
-                     → Count the rows of each VCF file (no vCPU count goes to the Composer)
+                     → Count the rows of one VCF file per chromosome (no vCPU count goes to the Composer)
 Phase 6: GENERATE    → Composer regenerates final workflow.json from the row counts
                      → Plan's ind_jobs capped per chromosome against the fixed local profile
 ```
 
-1. **Plan phase** — The Composer produces a workflow plan with estimated data sizes from built-in lookup tables. `plan_workflow` returns `ind_jobs` and `max_parallelism` in `parameters_used`, and `max_parallelism` again as `execution_hints.recommended_parallelism`. It computes them from the estimated variant counts and a fixed profile: `local`, unless the planning LLM passes another `compute_environment`.
-2. **Provision phase** — Data is downloaded to the shared PersistentVolume (NFS) on the K8s cluster where the workflow will execute. After download, the data preparation phase counts the rows of each VCF file. No vCPU count is passed to the Composer.
+1. **Plan phase** — The Composer produces a workflow plan with estimated data sizes from built-in lookup tables. `plan_workflow` returns `ind_jobs` and `max_parallelism` in `parameters_used`, and `max_parallelism` again as `execution_hints.recommended_parallelism`. It computes them from the estimated variant counts and a fixed profile: `local`, unless the planning LLM passes another `compute_environment`. The conductor's planning phase stops when two requested regions of the plan lie on one chromosome (see Why tabix Matters for the Conductor).
+2. **Provision phase** — Data is downloaded to the shared PersistentVolume (NFS) on the K8s cluster where the workflow will execute. After download, the data preparation phase counts the rows of one VCF file per chromosome and stops if it finds no VCF file or a requested region's file is not among them (see Why tabix Matters for the Conductor). No vCPU count is passed to the Composer.
 3. **Deferred generation** — The conductor passes the plan's `ind_jobs` and the scanned row counts to `generate_workflow`, with no `compute_environment` or `vcpus`. `generate_workflow` caps `ind_jobs` for each chromosome at the value it computes from that chromosome's row count on the `local` profile, and generates the final `workflow.json` DAG. This is when task counts and the full DAG structure are locked in.
 
 ### Why This Matters for the Conductor
