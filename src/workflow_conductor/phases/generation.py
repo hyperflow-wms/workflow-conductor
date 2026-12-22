@@ -162,7 +162,8 @@ async def run_generation_phase(
         raise ValueError("Cannot generate workflow: no populations in workflow plan")
 
     # Get ind_jobs from plan's parameters_used (matches upstream data.csv path),
-    # falling back to "small" preset (10) if not available.
+    # falling back to the "small" preset if not available: a 256 MB per-task
+    # memory budget from which the composer computes ind_jobs.
     raw_plan = state.workflow_plan.raw_plan or {}
     params_used = raw_plan.get("parameters_used", {})
     ind_jobs = params_used.get("ind_jobs")
