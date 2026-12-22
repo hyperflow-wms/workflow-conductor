@@ -3,7 +3,9 @@
 After provisioning (hf-ops + hf-run), this phase:
 - Downloads all VCF/annotation files via tabix or curl commands from the
   Composer-generated plan (no data container dependency)
-- Scans all VCF files for exact row counts
+- Scans one VCF file per chromosome for exact row counts
+- Stops when two requested regions lie on one chromosome, or when a
+  requested region's VCF file is not the one scanned for its chromosome
 - Extracts VCF header for columns.txt generation in the generation phase
 - Populates state.chromosome_data for workflow generation
 """
@@ -12,7 +14,8 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from typing import TYPE_CHECKING, Any
+import posixpath
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from workflow_conductor.k8s import Kubectl
 from workflow_conductor.models import (
@@ -26,6 +29,77 @@ if TYPE_CHECKING:
     from workflow_conductor.config import ConductorSettings
 
 logger = logging.getLogger(__name__)
+
+
+class _Region(NamedTuple):
+    """A region the plan extracts into its own VCF file."""
+
+    chromosome: str
+    output_file: str
+    region: str
+
+
+def _requested_regions(data_preparation: dict[str, Any]) -> list[_Region]:
+    """Return the plan's extract_region steps, skipping incomplete ones."""
+    steps = data_preparation.get("steps")
+    if not isinstance(steps, list):
+        return []
+    regions: list[_Region] = []
+    for step in steps:
+        if not isinstance(step, dict) or step.get("action") != "extract_region":
+            continue
+        region = step.get("region")
+        output_file = step.get("output_file")
+        if not isinstance(region, str) or not isinstance(output_file, str):
+            continue
+        found = _Region(
+            chromosome=region.partition(":")[0].strip(),
+            output_file=posixpath.basename(output_file),
+            region=region,
+        )
+        if found.chromosome and found.output_file and found not in regions:
+            regions.append(found)
+    return regions
+
+
+def _check_one_region_per_chromosome(regions: list[_Region]) -> None:
+    """Raise if two requested regions lie on one chromosome."""
+    by_chromosome: dict[str, list[_Region]] = {}
+    for r in regions:
+        by_chromosome.setdefault(r.chromosome, []).append(r)
+    shared = [
+        f"chromosome {chrom}: "
+        + ", ".join(f"{r.output_file} ({r.region})" for r in on_chrom)
+        for chrom, on_chrom in by_chromosome.items()
+        if len(on_chrom) > 1
+    ]
+    if shared:
+        raise ValueError(
+            "Requested regions share a chromosome: "
+            + "; ".join(shared)
+            + ". The workflow analyses one VCF file per chromosome, "
+            "so request these regions in separate runs."
+        )
+
+
+def _check_regions_scanned(
+    regions: list[_Region], chromosome_data: list[ChromosomeData]
+) -> None:
+    """Raise if a region's file is not the VCF file scanned for its chromosome."""
+    scanned = {data.chromosome: data.vcf_file for data in chromosome_data}
+    missing = []
+    for r in regions:
+        vcf_file = scanned.get(r.chromosome)
+        if vcf_file == r.output_file:
+            continue
+        found = f"; the scan of chr{r.chromosome} found {vcf_file}" if vcf_file else ""
+        missing.append(f"{r.output_file} ({r.region}{found})")
+    if missing:
+        raise ValueError(
+            "Requested region files not found after the download: "
+            + ", ".join(missing)
+            + ". The workflow would leave these regions out."
+        )
 
 
 def _filter_commands_for_chromosomes(
@@ -132,6 +206,13 @@ async def run_data_preparation_phase(
     if not commands:
         raise ValueError(f"No download commands found for chromosomes {chromosomes}")
 
+    # The scan below analyses one VCF file per chromosome, so each requested
+    # region needs a chromosome of its own.
+    regions = _requested_regions(
+        state.workflow_plan.data_preparation if state.workflow_plan else {}
+    )
+    _check_one_region_per_chromosome(regions)
+
     logger.info(
         "Step 1: Downloading data for chr%s (%d commands)",
         ",".join(chromosomes),
@@ -215,6 +296,7 @@ async def run_data_preparation_phase(
 
     if not state.chromosome_data:
         raise ValueError("No chromosome data could be scanned from VCF files")
+    _check_regions_scanned(regions, state.chromosome_data)
 
     # Extract VCF header from the first VCF for columns.txt generation.
     # The #CHROM line contains all sample IDs, which the generation phase uses
