@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 
 import click
 
 from workflow_conductor.app import run_pipeline
 from workflow_conductor.config import ConductorSettings
+from workflow_conductor.models import PipelineStatus
 
 
 @click.group()
@@ -65,11 +67,15 @@ def run(
     no_pause: bool,
     no_teardown: bool,
 ) -> None:
-    """Run the conductor pipeline with a natural language prompt."""
+    """Run the conductor pipeline with a natural language prompt.
+
+    Exits with status 1 when the run fails (a phase raises, or the workflow
+    does not complete), and 0 otherwise.
+    """
     settings = ConductorSettings()
     if no_teardown:
         settings.no_teardown = True
-    asyncio.run(
+    state = asyncio.run(
         run_pipeline(
             prompt,
             settings,
@@ -79,3 +85,5 @@ def run(
             no_pause=no_pause,
         )
     )
+    if state.status == PipelineStatus.FAILED:
+        sys.exit(1)

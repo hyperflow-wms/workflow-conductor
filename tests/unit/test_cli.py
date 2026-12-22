@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
+from tests.unit.test_data_preparation import BRCA1, TP53, _region_step
 from workflow_conductor.cli import main
+from workflow_conductor.models import PipelineState, PipelineStatus
 
 
 class TestMainGroup:
@@ -71,3 +75,66 @@ class TestRunCommand:
     def test_log_level_option(self) -> None:
         result, _ = self._invoke(["--log-level", "DEBUG", "run"])
         assert result.exit_code == 0
+
+
+class TestRunExitStatus:
+    """The run command exits with status 1 when the pipeline failed."""
+
+    @pytest.mark.parametrize(
+        ("status", "exit_code"),
+        [
+            (PipelineStatus.FAILED, 1),
+            (PipelineStatus.COMPLETED, 0),
+            (PipelineStatus.ABORTED, 0),
+            (PipelineStatus.AWAITING_USER, 0),
+        ],
+    )
+    def test_exit_status_follows_pipeline_status(
+        self, status: PipelineStatus, exit_code: int
+    ) -> None:
+        mock_pipeline = AsyncMock(return_value=PipelineState(status=status))
+        with patch("workflow_conductor.cli.run_pipeline", mock_pipeline):
+            result = CliRunner().invoke(main, ["run"])
+
+        assert result.exit_code == exit_code
+        # Only exit statuses, no exception from the command itself.
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        # The pipeline has shown the error; the command prints nothing.
+        assert result.output == ""
+
+    def test_failed_phase_exits_1(self) -> None:
+        """The real pipeline fails in planning: BRCA1 and TP53 share chr17."""
+        mock_llm = AsyncMock()
+        mock_llm.generate_str.return_value = json.dumps(
+            {
+                "description": "BRCA1 and TP53 analysis",
+                "chromosomes": ["17"],
+                "populations": ["EUR"],
+                "data_preparation": {
+                    "steps": [
+                        _region_step(BRCA1, "brca1"),
+                        _region_step(TP53, "tp53"),
+                    ]
+                },
+            }
+        )
+        history_mock = MagicMock()
+        history_mock.get.return_value = []
+        mock_llm.history = history_mock
+
+        mock_agent = MagicMock()
+        mock_agent.__aenter__ = AsyncMock(return_value=mock_agent)
+        mock_agent.__aexit__ = AsyncMock(return_value=False)
+        mock_agent.attach_llm = AsyncMock(return_value=mock_llm)
+
+        with patch(
+            "workflow_conductor.phases.planning.Agent",
+            return_value=mock_agent,
+        ):
+            result = CliRunner().invoke(
+                main,
+                ["run", "--dry-run", "--auto-approve", "Compare BRCA1 and TP53"],
+            )
+
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)

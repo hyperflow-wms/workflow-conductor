@@ -278,68 +278,28 @@ class TestRequestedRegions:
     """The phase stops when a requested region would be left out."""
 
     @pytest.mark.asyncio
-    async def test_regions_sharing_a_chromosome_raise(self) -> None:
-        state = _region_state(
-            [
-                _region_step(BRCA1, "brca1"),
-                _region_step(TP53, "tp53"),
-                _region_step(HLA, "hla"),
-            ],
-            ["17", "6"],
-        )
-
-        with patch("workflow_conductor.phases.data_preparation.Kubectl") as MockKubectl:
-            kubectl = _mock_kubectl(
-                MockKubectl,
-                "17:100:ALL.chr17.brca1.vcf:ALL.chr17.brca1.annotation.vcf:1000\n"
-                "6:200:ALL.chr6.hla.vcf:ALL.chr6.hla.annotation.vcf:2000",
-            )
-            with pytest.raises(ValueError, match="one VCF file per chromosome") as exc:
-                await run_data_preparation_phase(state, ConductorSettings())
-
-        message = str(exc.value)
-        assert "chromosome 17" in message
-        assert "ALL.chr17.brca1.vcf" in message
-        assert BRCA1 in message
-        assert "ALL.chr17.tp53.vcf" in message
-        assert TP53 in message
-        assert "ALL.chr6.hla.vcf" not in message
-        kubectl.apply_json.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_regions_sharing_several_chromosomes_named_in_one_error(
+    async def test_regions_sharing_a_chromosome_fail_on_the_missing_file(
         self,
     ) -> None:
+        """Planning stops such a plan; this phase checks only the scan."""
         state = _region_state(
-            [
-                _region_step(BRCA1, "brca1"),
-                _region_step(TP53, "tp53"),
-                _region_step(BRCA2, "brca2"),
-                _region_step("13:32000000-32100000", "custom"),
-            ],
-            ["17", "13"],
+            [_region_step(BRCA1, "brca1"), _region_step(TP53, "tp53")], ["17"]
         )
 
         with patch("workflow_conductor.phases.data_preparation.Kubectl") as MockKubectl:
             kubectl = _mock_kubectl(
                 MockKubectl,
-                "17:100:ALL.chr17.brca1.vcf:none:1000\n"
-                "13:200:ALL.chr13.brca2.vcf:none:2000",
+                "17:100:ALL.chr17.brca1.vcf:ALL.chr17.brca1.annotation.vcf:1000",
             )
-            with pytest.raises(ValueError, match="one VCF file per chromosome") as exc:
+            with pytest.raises(ValueError, match="not found after the download") as exc:
                 await run_data_preparation_phase(state, ConductorSettings())
 
         message = str(exc.value)
-        assert "chromosome 17" in message
-        assert "chromosome 13" in message
-        for name in (
-            "ALL.chr17.brca1.vcf",
-            "ALL.chr17.tp53.vcf",
-            "ALL.chr13.brca2.vcf",
-            "ALL.chr13.custom.vcf",
-        ):
-            assert name in message
-        kubectl.apply_json.assert_not_called()
+        assert "ALL.chr17.tp53.vcf" in message
+        assert TP53 in message
+        assert BRCA1 not in message
+        assert "share a chromosome" not in message
+        kubectl.apply_json.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_region_missing_from_scan_raises(self) -> None:

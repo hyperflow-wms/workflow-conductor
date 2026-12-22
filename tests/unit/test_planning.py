@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+import json
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.unit.test_data_preparation import (
+    BRCA1,
+    BRCA2,
+    HLA,
+    TP53,
+    _mock_kubectl,
+    _region_step,
+)
 from workflow_conductor.config import ConductorSettings
+from workflow_conductor.models import PipelineState
+from workflow_conductor.phases.data_preparation import run_data_preparation_phase
+from workflow_conductor.phases.planning import run_planning_phase
 
 
 def _make_mock_llm(response_json: str, history: list | None = None) -> AsyncMock:
@@ -26,6 +39,29 @@ def _make_mock_agent(mock_llm: AsyncMock) -> MagicMock:
     mock_agent.__aexit__ = AsyncMock(return_value=False)
     mock_agent.attach_llm = AsyncMock(return_value=mock_llm)
     return mock_agent
+
+
+def _plan_history(plan: dict[str, Any]) -> list[MagicMock]:
+    """A history whose plan_workflow reply embeds *plan* as JSON."""
+    fr_part = MagicMock()
+    fr_part.function_call = None
+    plan_text = f"## Workflow Plan\n\n```json\n{json.dumps(plan)}\n```"
+    fr_part.function_response.response = {"result": [MagicMock(text=plan_text)]}
+    msg = MagicMock()
+    msg.parts = [fr_part]
+    return [msg]
+
+
+async def _run_planning(
+    response: str, history: list[MagicMock] | None = None
+) -> PipelineState:
+    """Run the planning phase with the LLM replying *response*."""
+    state = PipelineState()
+    state.intent_classification = "1000genome"
+    state.add_conversation("user", "Compare BRCA1 and TP53 in EUR")
+    mock_agent = _make_mock_agent(_make_mock_llm(response, history))
+    with patch("workflow_conductor.phases.planning.Agent", return_value=mock_agent):
+        return await run_planning_phase(state, ConductorSettings())
 
 
 class TestDownloadCommandsExtraction:
@@ -458,6 +494,134 @@ class TestChromosomeInference:
         # Download commands populated via history fallback
         assert len(result.workflow_plan.download_commands) == 1
         assert "chr17" in result.workflow_plan.download_commands[0]
+
+    @pytest.mark.asyncio
+    async def test_history_fallback_keeps_regions_sharing_a_chromosome(
+        self,
+    ) -> None:
+        """The history fallback takes the region steps along with their
+        commands, so BRCA1 and TP53 on chromosome 17 stop the run."""
+        text_plan = {
+            "description": "BRCA1 and TP53 analysis",
+            "raw_plan": {"description": "BRCA1 and TP53", "analysis_steps": []},
+        }
+        steps = [_region_step(BRCA1, "brca1"), _region_step(TP53, "tp53")]
+        history = _plan_history({"data_preparation": {"steps": steps}})
+
+        with pytest.raises(ValueError, match="one VCF file per chromosome") as exc:
+            await _run_planning(json.dumps(text_plan), history)
+
+        message = str(exc.value)
+        assert "chromosome 17" in message
+        assert "ALL.chr17.brca1.vcf" in message
+        assert "ALL.chr17.tp53.vcf" in message
+
+    @pytest.mark.asyncio
+    async def test_history_fallback_region_steps_reach_data_preparation(
+        self,
+    ) -> None:
+        """Region steps taken from the history plan are checked against
+        the scan in data preparation."""
+        text_plan = {
+            "description": "BRCA1 and HLA analysis",
+            "raw_plan": {"description": "BRCA1 and HLA", "analysis_steps": []},
+        }
+        steps = [_region_step(BRCA1, "brca1"), _region_step(HLA, "hla")]
+        history = _plan_history({"data_preparation": {"steps": steps}})
+
+        state = await _run_planning(json.dumps(text_plan), history)
+
+        assert state.workflow_plan is not None
+        assert state.workflow_plan.data_preparation["steps"] == steps
+        assert state.workflow_plan.chromosomes == ["6", "17"]
+
+        # Data preparation as after provisioning; the scan lacks the HLA file.
+        state.namespace = "wf-1000g-20261222-120000"
+        state.engine_pod_name = "engine-pod-123"
+        with patch("workflow_conductor.phases.data_preparation.Kubectl") as MockKubectl:
+            _mock_kubectl(
+                MockKubectl,
+                "17:100:ALL.chr17.brca1.vcf:ALL.chr17.brca1.annotation.vcf:1000",
+            )
+            with pytest.raises(ValueError, match="not found after the download") as exc:
+                await run_data_preparation_phase(state, ConductorSettings())
+
+        message = str(exc.value)
+        assert "ALL.chr6.hla.vcf" in message
+        assert HLA in message
+        assert BRCA1 not in message
+
+
+class TestRegionsSharingAChromosome:
+    """Planning stops when two requested regions lie on one chromosome."""
+
+    @pytest.mark.asyncio
+    async def test_regions_sharing_a_chromosome_raise(self) -> None:
+        plan = {
+            "description": "BRCA1, TP53 and HLA analysis",
+            "chromosomes": ["17", "6"],
+            "populations": ["EUR"],
+            "data_preparation": {
+                "steps": [
+                    _region_step(BRCA1, "brca1"),
+                    _region_step(TP53, "tp53"),
+                    _region_step(HLA, "hla"),
+                ]
+            },
+        }
+
+        with (
+            patch("workflow_conductor.phases.data_preparation.Kubectl") as MockKubectl,
+            pytest.raises(ValueError, match="one VCF file per chromosome") as exc,
+        ):
+            await _run_planning(json.dumps(plan))
+
+        message = str(exc.value)
+        assert "chromosome 17" in message
+        assert "ALL.chr17.brca1.vcf" in message
+        assert BRCA1 in message
+        assert "ALL.chr17.tp53.vcf" in message
+        assert TP53 in message
+        assert "ALL.chr6.hla.vcf" not in message
+        # Planning stops the run before data preparation creates the Job.
+        MockKubectl.return_value.apply_json.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_regions_sharing_several_chromosomes_named_in_one_error(
+        self,
+    ) -> None:
+        plan = {
+            "description": "BRCA1, TP53 and BRCA2 analysis",
+            "chromosomes": ["17", "13"],
+            "populations": ["EUR"],
+            "data_preparation": {
+                "steps": [
+                    _region_step(BRCA1, "brca1"),
+                    _region_step(TP53, "tp53"),
+                    _region_step(BRCA2, "brca2"),
+                    _region_step("13:32000000-32100000", "custom"),
+                ]
+            },
+        }
+
+        with (
+            patch("workflow_conductor.phases.data_preparation.Kubectl") as MockKubectl,
+            pytest.raises(ValueError, match="one VCF file per chromosome") as exc,
+        ):
+            await _run_planning(json.dumps(plan))
+
+        message = str(exc.value)
+        assert "chromosome 17" in message
+        assert "chromosome 13" in message
+        for name in (
+            "ALL.chr17.brca1.vcf",
+            "ALL.chr17.tp53.vcf",
+            "ALL.chr13.brca2.vcf",
+            "ALL.chr13.custom.vcf",
+        ):
+            assert name in message
+        # Planning stops the run before data preparation creates the Job.
+        MockKubectl.return_value.apply_json.assert_not_called()
 
 
 class TestPlanningEstimates:

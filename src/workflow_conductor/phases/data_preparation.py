@@ -4,8 +4,9 @@ After provisioning (hf-ops + hf-run), this phase:
 - Downloads all VCF/annotation files via tabix or curl commands from the
   Composer-generated plan (no data container dependency)
 - Scans one VCF file per chromosome for exact row counts
-- Stops when two requested regions lie on one chromosome, or when a
-  requested region's VCF file is not the one scanned for its chromosome
+- Stops when the scan finds no VCF file, or when a requested region's VCF
+  file is not the one scanned for its chromosome (planning has already
+  stopped a plan with two requested regions on one chromosome)
 - Extracts VCF header for columns.txt generation in the generation phase
 - Populates state.chromosome_data for workflow generation
 """
@@ -206,12 +207,11 @@ async def run_data_preparation_phase(
     if not commands:
         raise ValueError(f"No download commands found for chromosomes {chromosomes}")
 
-    # The scan below analyses one VCF file per chromosome, so each requested
-    # region needs a chromosome of its own.
+    # The scan below analyses one VCF file per chromosome; each requested
+    # region's file must be the one it finds.
     regions = _requested_regions(
         state.workflow_plan.data_preparation if state.workflow_plan else {}
     )
-    _check_one_region_per_chromosome(regions)
 
     logger.info(
         "Step 1: Downloading data for chr%s (%d commands)",
