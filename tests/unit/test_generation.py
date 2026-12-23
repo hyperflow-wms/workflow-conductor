@@ -208,6 +208,29 @@ class TestGenerationPhase:
                 await run_generation_phase(state_after_provisioning, settings)
 
     @pytest.mark.asyncio
+    async def test_error_text_reply_raises_with_its_message(
+        self,
+        state_after_provisioning: PipelineState,
+        settings: ConductorSettings,
+    ) -> None:
+        """The composer answers some errors as text "Error: ..." with isError false."""
+        msg = (
+            "More than one VCF file for chromosome 17: "
+            "ALL.chr17.vcf, ALL.chr17.vcf. A workflow takes one per chromosome, "
+            "because it names its files by chromosome."
+        )
+        agent = _mock_agent_with_tool_result(f"Error: {msg}", is_error=False)
+
+        with patch("workflow_conductor.phases.generation.Agent", return_value=agent):
+            from workflow_conductor.phases.generation import (
+                run_generation_phase,
+            )
+
+            with pytest.raises(RuntimeError) as exc_info:
+                await run_generation_phase(state_after_provisioning, settings)
+        assert msg in str(exc_info.value)
+
+    @pytest.mark.asyncio
     async def test_requires_chromosome_data(
         self,
         settings: ConductorSettings,

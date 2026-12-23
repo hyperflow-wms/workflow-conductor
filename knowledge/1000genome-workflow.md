@@ -125,9 +125,9 @@ The compute environment is a fixed profile, not measured from the cluster: `loca
 
 | Image | Tag | Description |
 |-------|-----|-------------|
-| `hyperflowwms/1000genome-worker` | `1.1-latest` | HyperFlow worker with job-executor |
+| `hyperflowwms/1000genome-worker` | `1.9-je1.4.3` | HyperFlow worker with job-executor |
 | `hyperflowwms/1000genome-data` | `1.0` | Input data (~1.7 GB) |
-| `hyperflowwms/1000genome-mcp` | `2.4` | MCP server (Workflow Composer) |
+| `hyperflowwms/1000genome-mcp` | `2.6` | MCP server (Workflow Composer) |
 | `hyperflowwms/hyperflow` | `latest` | HyperFlow engine |
 
 ## MCP Tools (Workflow Composer)

@@ -29,7 +29,7 @@ class WorkflowSettings(BaseSettings):
             "run",
             "--rm",
             "-i",
-            "hyperflowwms/1000genome-mcp:2.4",
+            "hyperflowwms/1000genome-mcp:2.6",
             "python",
             "-m",
             "workflow_composer.mcp_server",
@@ -71,7 +71,7 @@ class ConductorSettings(BaseSettings):
 
     # Docker images
     hf_engine_image: str = "hyperflowwms/hyperflow:latest"
-    worker_image: str = "hyperflowwms/1000genome-worker:1.1-latest"
+    worker_image: str = "hyperflowwms/1000genome-worker:1.9-je1.4.3"
 
     # Resource quotas
     resource_quota_cpu: str = "21"

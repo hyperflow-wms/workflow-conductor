@@ -49,7 +49,7 @@ class TestConductorSettingsDefaults:
 
     def test_default_composer_server_args_contain_image(self) -> None:
         assert (
-            "hyperflowwms/1000genome-mcp:2.4"
+            "hyperflowwms/1000genome-mcp:2.6"
             in _defaults().workflow.composer_server_args
         )
 
