@@ -147,12 +147,12 @@ cluster-load-images: cluster-ready ## Load Docker images into Kind cluster (skip
 	            hyperflowwms/1000genome-worker:1.9-je1.4.3 \
 	            hyperflowwms/1000genome-data:1.0 \
 	            broadinstitute/gatk:4.4.0.0; do \
-		if docker exec $(CLUSTER_NAME)-worker crictl images --no-trunc 2>/dev/null \
-		   | grep -q "$$(echo $$img | cut -d: -f1)"; then \
+		if docker exec $(CLUSTER_NAME)-worker crictl inspecti "docker.io/$$img" >/dev/null 2>&1; then \
 			echo "Already loaded: $$img"; \
 		else \
 			echo "Loading: $$img"; \
-			kind load docker-image $$img --name $(CLUSTER_NAME) 2>/dev/null || true; \
+			kind load docker-image $$img --name $(CLUSTER_NAME) || \
+				echo "WARNING: could not load $$img; the cluster nodes will pull it" >&2; \
 		fi; \
 	done
 
@@ -184,11 +184,11 @@ k3s-pull-images: ## Pre-pull images into k3s containerd
 	            hyperflowwms/1000genome-data:1.0 \
 	            hyperflowwms/1000genome-mcp:2.6 \
 	            broadinstitute/gatk:4.4.0.0; do \
-		if sudo k3s crictl images --no-trunc 2>/dev/null | grep -q "$$(echo $$img | cut -d: -f1)"; then \
+		if sudo k3s crictl inspecti "docker.io/$$img" >/dev/null 2>&1; then \
 			echo "Already present: $$img"; \
 		else \
 			echo "Pulling: $$img"; \
-			sudo k3s crictl pull "docker.io/$$img"; \
+			sudo k3s crictl pull "docker.io/$$img" || exit 1; \
 		fi; \
 	done
 

@@ -56,11 +56,21 @@ async def run_provisioning_phase(
         if not await cluster.exists():
             logger.info("Creating Kind cluster: %s", cluster.name)
             await cluster.create()
-            # Fresh cluster — skip image_loaded check (nothing loaded yet)
-            await asyncio.gather(
-                cluster.load_image(settings.hf_engine_image, skip_check=True),
-                cluster.load_image(settings.worker_image, skip_check=True),
+            # Fresh cluster — skip image_loaded check (nothing loaded yet).
+            # An image missing from local Docker is pulled by the nodes.
+            images = (settings.hf_engine_image, settings.worker_image)
+            results = await asyncio.gather(
+                *(cluster.load_image(image, skip_check=True) for image in images),
+                return_exceptions=True,
             )
+            for image, result in zip(images, results, strict=True):
+                if isinstance(result, BaseException):
+                    logger.warning(
+                        "Could not load image %s into the Kind cluster, "
+                        "the nodes will pull it: %r",
+                        image,
+                        result,
+                    )
 
         # Always export Kind kubeconfig for Kind clusters — the system's
         # $KUBECONFIG env var may be too long or point to wrong clusters

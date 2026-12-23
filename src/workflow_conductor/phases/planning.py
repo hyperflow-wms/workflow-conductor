@@ -302,6 +302,9 @@ async def run_planning_phase(
         data_preparation=dp,
         raw_plan=raw_plan,
     )
+    # The planning LLM may name a chromosome twice; keep each once, in order.
+    plan = state.workflow_plan
+    plan.chromosomes = list(dict.fromkeys(plan.chromosomes))
 
     state.planning_estimates = _extract_planning_estimates(raw_plan)
 

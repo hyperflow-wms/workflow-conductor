@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from workflow_conductor.config import ConductorSettings
+
+MCP_AGENT_CONFIG = Path(__file__).resolve().parents[2] / "mcp_agent.config.yaml"
 
 
 def _defaults() -> ConductorSettings:
     """Construct settings without loading .env file (test pure code defaults)."""
     return ConductorSettings(_env_file=None)  # type: ignore[call-arg]
+
+
+def _mcp_image(args: list[str]) -> str:
+    """The one hyperflowwms/1000genome-mcp:<tag> argument in *args*."""
+    images = [a for a in args if a.startswith("hyperflowwms/1000genome-mcp:")]
+    assert len(images) == 1, args
+    return images[0]
 
 
 class TestConductorSettingsDefaults:
@@ -52,6 +63,11 @@ class TestConductorSettingsDefaults:
             "hyperflowwms/1000genome-mcp:2.6"
             in _defaults().workflow.composer_server_args
         )
+
+    def test_mcp_agent_config_image_matches_composer_server_args(self) -> None:
+        config = yaml.safe_load(MCP_AGENT_CONFIG.read_text())
+        args = config["mcp"]["servers"]["workflow-composer"]["args"]
+        assert _mcp_image(args) == _mcp_image(_defaults().workflow.composer_server_args)
 
 
 class TestConductorSettingsEnvOverride:
