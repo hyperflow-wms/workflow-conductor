@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from workflow_conductor.config import ConductorSettings
+from workflow_conductor.k8s.cluster import ClusterError
 from workflow_conductor.models import PipelinePhase, PipelineState, WorkflowPlan
 
 
@@ -175,6 +177,52 @@ class TestProvisioningPhase:
             await run_provisioning_phase(state_after_validation, settings)
         kind_cluster.create.assert_awaited_once()
         assert kind_cluster.load_image.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_failed_image_load_logs_warning_and_continues(
+        self,
+        state_after_validation: PipelineState,
+        settings: ConductorSettings,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        async def load_image(image: str, *, skip_check: bool = False) -> str:
+            if image == settings.worker_image:
+                raise ClusterError("rc=1: image not present locally")
+            return ""
+
+        kind_cluster = _mock_kind_cluster(exists=False)
+        kind_cluster.load_image = AsyncMock(side_effect=load_image)
+        with (
+            patch(
+                "workflow_conductor.phases.provisioning.Kubectl",
+                return_value=_mock_kubectl(),
+            ),
+            patch(
+                "workflow_conductor.phases.provisioning.Helm",
+                return_value=_mock_helm(),
+            ),
+            patch(
+                "workflow_conductor.phases.provisioning.KindCluster",
+                return_value=kind_cluster,
+            ),
+            caplog.at_level(logging.WARNING),
+        ):
+            from workflow_conductor.phases.provisioning import (
+                run_provisioning_phase,
+            )
+
+            result = await run_provisioning_phase(state_after_validation, settings)
+        assert kind_cluster.load_image.await_count == 2
+        assert result.engine_pod_name == "engine-pod-123"
+        warnings = [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == "workflow_conductor.phases.provisioning"
+            and r.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1
+        assert settings.worker_image in warnings[0]
+        assert "image not present locally" in warnings[0]
 
     @pytest.mark.asyncio
     async def test_installs_hf_ops(

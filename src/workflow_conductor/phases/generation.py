@@ -231,7 +231,8 @@ async def run_generation_phase(
         )
     else:
         raise RuntimeError(
-            "Could not extract workflow JSON from generate_workflow response"
+            "Could not extract workflow JSON from generate_workflow response: "
+            f"{response_text[:500]}"
         )
 
     # Extract columns.txt when vcf_header was provided

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -174,7 +175,7 @@ def display_execution_preview(state: PipelineState) -> None:
 def display_error(message: str, *, phase: str = "") -> None:
     """Display an error message."""
     prefix = f"\\[{phase}] " if phase else ""
-    console.print(f"[bold red]{prefix}{message}[/bold red]")
+    console.print(f"[bold red]{prefix}{escape(message)}[/bold red]")
 
 
 # --- Demo mode display functions ---

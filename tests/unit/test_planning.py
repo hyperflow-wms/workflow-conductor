@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from tests.unit.test_data_preparation import (
     BRCA1,
@@ -622,6 +623,32 @@ class TestRegionsSharingAChromosome:
             assert name in message
         # Planning stops the run before data preparation creates the Job.
         MockKubectl.return_value.apply_json.assert_not_called()
+
+
+class TestRepeatedChromosomes:
+    @pytest.mark.asyncio
+    async def test_repeated_chromosome_kept_once(self) -> None:
+        plan = {
+            "description": "BRCA1 analysis",
+            "chromosomes": ["17", "17"],
+            "populations": ["EUR"],
+        }
+
+        state = await _run_planning(json.dumps(plan))
+
+        assert state.workflow_plan is not None
+        assert state.workflow_plan.chromosomes == ["17"]
+
+    @pytest.mark.asyncio
+    async def test_chromosomes_as_string_rejected(self) -> None:
+        plan = {
+            "description": "BRCA1 analysis",
+            "chromosomes": "17",
+            "populations": ["EUR"],
+        }
+
+        with pytest.raises(ValidationError):
+            await _run_planning(json.dumps(plan))
 
 
 class TestPlanningEstimates:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from io import StringIO
 
 from rich.console import Console
+from rich.text import Text
 
 from workflow_conductor.models import (
     ExecutionSummary,
@@ -139,3 +140,8 @@ class TestDisplayError:
         output = _capture_output(display_error, "timeout", phase="deployment")
         assert "deployment" in output
         assert "timeout" in output
+
+    def test_error_prints_markup_like_text_literally(self) -> None:
+        message = "no file for [chr17] under [/work_dir/x]"
+        output = _capture_output(display_error, message, phase="generation")
+        assert Text.from_ansi(output).plain.strip() == f"[generation] {message}"

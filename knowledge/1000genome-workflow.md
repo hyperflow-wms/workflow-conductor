@@ -125,10 +125,12 @@ The compute environment is a fixed profile, not measured from the cluster: `loca
 
 | Image | Tag | Description |
 |-------|-----|-------------|
-| `hyperflowwms/1000genome-worker` | `1.1-latest` | HyperFlow worker with job-executor |
+| `hyperflowwms/1000genome-worker` | `1.9-je1.4.3` | HyperFlow worker with job-executor |
 | `hyperflowwms/1000genome-data` | `1.0` | Input data (~1.7 GB) |
-| `hyperflowwms/1000genome-mcp` | `2.4` | MCP server (Workflow Composer) |
+| `hyperflowwms/1000genome-mcp` | `2.6` | MCP server (Workflow Composer) |
 | `hyperflowwms/hyperflow` | `latest` | HyperFlow engine |
+
+The worker and MCP tags move together. Worker 1.9 counts variants from 0, and MCP 2.5 or earlier starts the individuals ranges at 1, so with that pair the worker skips each chromosome's first variant. A copy of `mcp_agent.config.yaml` kept outside the clone needs the new MCP tag too.
 
 ## MCP Tools (Workflow Composer)
 

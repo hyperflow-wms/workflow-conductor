@@ -24,12 +24,15 @@ class HelmSettings(BaseSettings):
 
 class WorkflowSettings(BaseSettings):
     composer_server_command: str = "docker"
+    # The MCP image moves with worker_image and mcp_agent.config.yaml: worker 1.9
+    # needs MCP 2.6, since MCP 2.5 or earlier starts individuals ranges at 1 and
+    # the worker then skips each chromosome's first variant.
     composer_server_args: list[str] = Field(
         default_factory=lambda: [
             "run",
             "--rm",
             "-i",
-            "hyperflowwms/1000genome-mcp:2.4",
+            "hyperflowwms/1000genome-mcp:2.6",
             "python",
             "-m",
             "workflow_composer.mcp_server",
@@ -71,7 +74,10 @@ class ConductorSettings(BaseSettings):
 
     # Docker images
     hf_engine_image: str = "hyperflowwms/hyperflow:latest"
-    worker_image: str = "hyperflowwms/1000genome-worker:1.1-latest"
+    # Moves with the MCP image in composer_server_args and mcp_agent.config.yaml:
+    # worker 1.9 needs MCP 2.6, since MCP 2.5 or earlier starts individuals
+    # ranges at 1 and the worker then skips each chromosome's first variant.
+    worker_image: str = "hyperflowwms/1000genome-worker:1.9-je1.4.3"
 
     # Resource quotas
     resource_quota_cpu: str = "21"

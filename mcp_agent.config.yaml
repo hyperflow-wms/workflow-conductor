@@ -8,7 +8,11 @@ mcp:
         - run
         - --rm
         - -i
-        - hyperflowwms/1000genome-mcp:2.4
+        # Moves with worker_image and composer_server_args in
+        # src/workflow_conductor/config.py: worker 1.9 needs MCP 2.6, since
+        # MCP 2.5 or earlier starts individuals ranges at 1 and the worker
+        # then skips each chromosome's first variant.
+        - hyperflowwms/1000genome-mcp:2.6
         - python
         - -m
         - workflow_composer.mcp_server

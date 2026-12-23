@@ -144,24 +144,24 @@ cluster-status: ## Show cluster and pod status
 .PHONY: cluster-load-images
 cluster-load-images: cluster-ready ## Load Docker images into Kind cluster (skips if present)
 	@for img in hyperflowwms/hyperflow:latest \
-	            hyperflowwms/1000genome-worker:1.1-latest \
+	            hyperflowwms/1000genome-worker:1.9-je1.4.3 \
 	            hyperflowwms/1000genome-data:1.0 \
 	            broadinstitute/gatk:4.4.0.0; do \
-		if docker exec $(CLUSTER_NAME)-worker crictl images --no-trunc 2>/dev/null \
-		   | grep -q "$$(echo $$img | cut -d: -f1)"; then \
+		if docker exec $(CLUSTER_NAME)-worker crictl inspecti "docker.io/$$img" >/dev/null 2>&1; then \
 			echo "Already loaded: $$img"; \
 		else \
 			echo "Loading: $$img"; \
-			kind load docker-image $$img --name $(CLUSTER_NAME) 2>/dev/null || true; \
+			kind load docker-image $$img --name $(CLUSTER_NAME) || \
+				echo "WARNING: could not load $$img; the cluster nodes will pull it" >&2; \
 		fi; \
 	done
 
 .PHONY: docker-pull-images
 docker-pull-images: ## Pull all required Docker images
 	docker pull hyperflowwms/hyperflow:latest
-	docker pull hyperflowwms/1000genome-worker:1.1-latest
+	docker pull hyperflowwms/1000genome-worker:1.9-je1.4.3
 	docker pull hyperflowwms/1000genome-data:1.0
-	docker pull hyperflowwms/1000genome-mcp:2.4
+	docker pull hyperflowwms/1000genome-mcp:2.6
 	docker pull broadinstitute/gatk:4.4.0.0
 
 # --- k3s Cluster (VM) ---
@@ -180,15 +180,15 @@ k3s-install: ## Install k3s (config-driven, persistent storage)
 .PHONY: k3s-pull-images
 k3s-pull-images: ## Pre-pull images into k3s containerd
 	@for img in hyperflowwms/hyperflow:latest \
-	            hyperflowwms/1000genome-worker:1.1-latest \
+	            hyperflowwms/1000genome-worker:1.9-je1.4.3 \
 	            hyperflowwms/1000genome-data:1.0 \
-	            hyperflowwms/1000genome-mcp:2.4 \
+	            hyperflowwms/1000genome-mcp:2.6 \
 	            broadinstitute/gatk:4.4.0.0; do \
-		if sudo k3s crictl images --no-trunc 2>/dev/null | grep -q "$$(echo $$img | cut -d: -f1)"; then \
+		if sudo k3s crictl inspecti "docker.io/$$img" >/dev/null 2>&1; then \
 			echo "Already present: $$img"; \
 		else \
 			echo "Pulling: $$img"; \
-			sudo k3s crictl pull "docker.io/$$img"; \
+			sudo k3s crictl pull "docker.io/$$img" || exit 1; \
 		fi; \
 	done
 
