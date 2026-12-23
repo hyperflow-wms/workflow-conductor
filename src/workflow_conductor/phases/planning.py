@@ -2,9 +2,14 @@
 
 Uses mcp-agent's Agent + AugmentedLLM to call the Workflow Composer's
 MCP tools (plan_workflow, estimate_variants, etc.) and produce a WorkflowPlan.
+Plan fields that the LLM's text reply does not give as JSON come from the
+plan_workflow calls and replies in the LLM's history, which is read in the
+format of the Google provider and of the Anthropic provider.
 
-The workflow analyses one VCF file per chromosome, so planning stops when
-two requested regions of the plan lie on one chromosome. This happens
+The run takes one plan, so planning stops when the history holds two
+plan_workflow replies with different download commands or populations.
+The workflow analyses one VCF file per chromosome, so planning also stops
+when two requested regions of the plan lie on one chromosome. Both happen
 before the validation gate and in a dry run. Data preparation later stops
 when a requested region's file is not the one scanned for its chromosome.
 """
@@ -12,6 +17,7 @@ when a requested region's file is not the one scanned for its chromosome.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import logging
 import re
@@ -67,87 +73,164 @@ def _parse_plan_from_response(response: str) -> dict[str, Any]:
         return {"description": response}
 
 
-def _extract_plan_data_from_history(llm: Any) -> dict[str, Any]:
-    """Extract structured plan data from LLM tool calls in history.
+def _history_events(llm: Any) -> list[tuple[str, dict[str, Any]] | str]:
+    """Return the tool calls and tool reply texts in the LLM's history, in order.
 
-    Google Gemini's generate_str() only returns text parts, dropping
-    tool call arguments and results.  This scans llm.history for
-    plan_workflow function_call args (chromosomes, populations) and
-    function_response text (the full plan markdown with embedded JSON).
+    A tool call is a (name, arguments) pair and a tool reply is its text.
+    The Google provider's messages have ``parts`` with ``function_call`` and
+    ``function_response``. The Anthropic provider's messages are dicts whose
+    ``content`` is a string or a list of blocks; a ``tool_use`` block is a
+    call and the text items of a ``tool_result`` block are replies.
     """
-    result: dict[str, Any] = {}
+    events: list[tuple[str, dict[str, Any]] | str] = []
     if not hasattr(llm, "history"):
-        return result
+        return events
     try:
         history = llm.history.get()
     except Exception:
-        return result
+        return events
 
     for msg in history:
-        if not hasattr(msg, "parts") or not msg.parts:
+        if isinstance(msg, dict):
+            content = msg.get("content")
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "tool_use":
+                    events.append((block.get("name") or "", block.get("input") or {}))
+                elif block.get("type") == "tool_result":
+                    items = block.get("content")
+                    events.extend(
+                        item["text"]
+                        for item in (items if isinstance(items, list) else [])
+                        if isinstance(item, dict)
+                        and item.get("type") == "text"
+                        and item.get("text")
+                    )
             continue
-        for part in msg.parts:
-            # Extract plan_workflow args → chromosomes, populations
-            # (name may be server-prefixed by mcp-agent)
+        for part in getattr(msg, "parts", None) or []:
             fc = getattr(part, "function_call", None)
-            fc_name = getattr(fc, "name", "") or "" if fc else ""
+            if fc:
+                events.append(
+                    (getattr(fc, "name", "") or "", getattr(fc, "args", {}) or {})
+                )
+            fr = getattr(part, "function_response", None)
+            if fr and hasattr(fr, "response") and isinstance(fr.response, dict):
+                for val in fr.response.get("result", []):
+                    text = getattr(val, "text", None)
+                    if text:
+                        events.append(text)
+    return events
+
+
+def _check_one_plan(plans: list[dict[str, Any]]) -> None:
+    """Raise if two plan_workflow replies differ in commands or populations.
+
+    Both are compared as sets. A reply whose parameters_used names no
+    populations matches any; an empty list means all populations.
+    """
+    scopes: list[tuple[list[str], list[str] | None]] = []
+    for plan in plans:
+        steps = plan.get("data_preparation", {}).get("steps", [])
+        pops = (plan.get("parameters_used") or {}).get("populations")
+        cmds = [c for s in steps for c in s.get("commands", [])]
+        scopes.append((cmds, None if pops is None else list(pops)))
+    for (cmds1, pops1), (cmds2, pops2) in itertools.combinations(scopes, 2):
+        differ = []
+        if set(cmds1) != set(cmds2):
+            differ.append(("download commands", cmds1, cmds2))
+        if pops1 is not None and pops2 is not None and set(pops1) != set(pops2):
+            differ.append(("populations", pops1 or ["all"], pops2 or ["all"]))
+        if differ:
+            raise ValueError(
+                "Planning returned two plans that differ in "
+                + " and in ".join(
+                    f"{what} (earlier plan: {', '.join(a) or 'none'}; "
+                    f"later plan: {', '.join(b) or 'none'})"
+                    for what, a, b in differ
+                )
+                + ". The run takes one plan, so ask again so that one plan "
+                "covers the request, or split it into separate runs."
+            )
+
+
+def _extract_plan_data_from_history(llm: Any) -> dict[str, Any]:
+    """Extract structured plan data from LLM tool calls in history.
+
+    The text that generate_str() returns holds no tool results: the Google
+    provider returns only text parts, and the Anthropic provider mixes prose
+    with "[Calling tool ...]" lines. This reads the history of either
+    provider for plan_workflow call arguments and tool reply texts (the
+    plan markdown with embedded JSON). Chromosomes and populations come
+    from the parameters_used of the last plan reply that has it, and from
+    the call arguments only when no plan reply has it. The parsed plan
+    replies are returned under "plans".
+    """
+    result: dict[str, Any] = {}
+    plans: list[dict[str, Any]] = []
+    for event in _history_events(llm):
+        if isinstance(event, tuple):
+            # Extract plan_workflow args → chromosomes, populations, focus
+            # (name may be server-prefixed by mcp-agent)
+            fc_name, args = event
             if fc_name.endswith("plan_workflow"):
-                args = getattr(fc, "args", {}) or {}
                 if args.get("chromosomes"):
                     result["chromosomes"] = list(args["chromosomes"])
                 if args.get("populations"):
                     result["populations"] = list(args["populations"])
                 if args.get("focus"):
                     result["focus"] = args["focus"]
+            continue
 
-            # Extract tool responses
-            fr = getattr(part, "function_response", None)
-            if fr and hasattr(fr, "response") and isinstance(fr.response, dict):
-                for val in fr.response.get("result", []):
-                    text = getattr(val, "text", None)
-                    if not text:
-                        continue
-                    # plan_workflow returns markdown with embedded JSON
-                    if "## Workflow Plan" in text:
-                        result.setdefault("plan_text", text)
-                        json_match = re.search(
-                            r"```json\s*\n(.*?)\n```", text, re.DOTALL
+        text = event
+        # plan_workflow returns markdown with embedded JSON
+        if "## Workflow Plan" in text:
+            result.setdefault("plan_text", text)
+            json_match = re.search(r"```json\s*\n(.*?)\n```", text, re.DOTALL)
+            if json_match:
+                try:
+                    plan_json = json.loads(json_match.group(1))
+                    result["raw_plan"] = plan_json
+                    plans.append(plan_json)
+                    if "description" not in result:
+                        result["description"] = plan_json.get("description", "")
+                    dp = plan_json.get("data_preparation", {})
+                    if dp.get("estimated_transfer_mb"):
+                        result["estimated_data_size_gb"] = (
+                            dp["estimated_transfer_mb"] / 1024.0
                         )
-                        if json_match:
-                            try:
-                                plan_json = json.loads(json_match.group(1))
-                                result["raw_plan"] = plan_json
-                                if "description" not in result:
-                                    result["description"] = plan_json.get(
-                                        "description", ""
-                                    )
-                                dp = plan_json.get("data_preparation", {})
-                                if dp.get("estimated_transfer_mb"):
-                                    result["estimated_data_size_gb"] = (
-                                        dp["estimated_transfer_mb"] / 1024.0
-                                    )
-                                hints = plan_json.get("execution_hints", {})
-                                if hints.get("recommended_parallelism"):
-                                    result["parallelism"] = hints[
-                                        "recommended_parallelism"
-                                    ]
-                            except (json.JSONDecodeError, TypeError):
-                                pass
-                    # generate_workflow may also be called during planning
-                    # (Gemini sometimes does the full pipeline in one shot)
-                    if "## Generated Workflow" in text:
-                        from workflow_conductor.phases.generation import (
-                            _extract_workflow_json,
-                        )
+                    hints = plan_json.get("execution_hints", {})
+                    if hints.get("recommended_parallelism"):
+                        result["parallelism"] = hints["recommended_parallelism"]
+                except (json.JSONDecodeError, TypeError):
+                    pass
+        # generate_workflow may also be called during planning
+        # (Gemini sometimes does the full pipeline in one shot)
+        if "## Generated Workflow" in text:
+            from workflow_conductor.phases.generation import (
+                _extract_workflow_json,
+            )
 
-                        wf = _extract_workflow_json(text)
-                        if wf is not None:
-                            result["workflow_json"] = wf
-                            logger.info(
-                                "Workflow JSON found in planning history "
-                                "(%d processes)",
-                                len(wf.get("processes", [])),
-                            )
+            wf = _extract_workflow_json(text)
+            if wf is not None:
+                result["workflow_json"] = wf
+                logger.info(
+                    "Workflow JSON found in planning history (%d processes)",
+                    len(wf.get("processes", [])),
+                )
+
+    # The composer echoes the request in each plan's parameters_used. Take
+    # chromosomes and populations from there rather than from the calls,
+    # which may have failed; null chromosomes leave them to the inference.
+    used = [
+        p["parameters_used"]
+        for p in plans
+        if isinstance(p.get("parameters_used"), dict)
+    ]
+    if used:
+        result["chromosomes"] = list(used[-1].get("chromosomes") or [])
+        result["populations"] = list(used[-1].get("populations") or [])
+    result["plans"] = plans
 
     # Also extract download_commands directly from raw_plan so they're
     # available even when chromosomes are inferred from workflow_json only.
@@ -220,8 +303,10 @@ async def run_planning_phase(
 
     Creates an Agent connected to the workflow-composer MCP server,
     attaches an LLM (Anthropic or Google based on config), and
-    generates a workflow plan. Raises ValueError when two requested
-    regions of the plan lie on one chromosome.
+    generates a workflow plan. Raises ValueError when the LLM history
+    holds two plan_workflow replies with different download commands or
+    populations, or when two requested regions of the plan lie on one
+    chromosome.
     """
     provider = settings.llm.default_provider
     llm_class = _get_llm_class(provider)
@@ -251,7 +336,8 @@ async def run_planning_phase(
     plan_data = _parse_plan_from_response(response)
 
     # Fallback: extract structured data from tool calls in LLM history
-    # (needed for Google Gemini where generate_str only returns text parts)
+    # (generate_str returns no tool results with the Google provider or
+    # the Anthropic provider)
     history_data = _extract_plan_data_from_history(llm)
     for key in ("chromosomes", "populations", "parallelism", "estimated_data_size_gb"):
         if not plan_data.get(key) and history_data.get(key):
@@ -320,14 +406,8 @@ async def run_planning_phase(
 
     # Count tool calls from history for experiment reporting
     tool_call_count = 0
-    if hasattr(llm, "history"):
-        with contextlib.suppress(Exception):
-            for msg in llm.history.get():
-                if hasattr(msg, "parts") and msg.parts:
-                    for part in msg.parts:
-                        fc = getattr(part, "function_call", None)
-                        if fc:
-                            tool_call_count += 1
+    with contextlib.suppress(Exception):
+        tool_call_count = sum(isinstance(e, tuple) for e in _history_events(llm))
 
     state.llm_usage["planning"] = {
         "model": settings.llm.google_model
@@ -340,6 +420,8 @@ async def run_planning_phase(
 
     state.add_conversation("assistant", response)
 
+    # The run takes one plan, so the plan_workflow replies must agree.
+    _check_one_plan(history_data["plans"])
     # The workflow analyses one VCF file per chromosome, so each requested
     # region needs a chromosome of its own.
     _check_one_region_per_chromosome(_requested_regions(dp))
