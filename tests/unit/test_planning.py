@@ -95,6 +95,41 @@ def _anthropic_plan_history(*plans: dict[str, Any]) -> list[dict[str, Any]]:
     return history
 
 
+def _google_call(arguments: dict[str, Any], reply_text: str) -> list[MagicMock]:
+    """A Google history with a plan_workflow call and its reply text."""
+    call_part = MagicMock()
+    call_part.function_call.name = "workflow-composer_plan_workflow"
+    call_part.function_call.args = arguments
+    call_part.function_response = None
+    reply_part = MagicMock()
+    reply_part.function_call = None
+    reply_part.function_response.response = {"result": [MagicMock(text=reply_text)]}
+    call_msg, reply_msg = MagicMock(), MagicMock()
+    call_msg.parts = [call_part]
+    reply_msg.parts = [reply_part]
+    return [call_msg, reply_msg]
+
+
+def _anthropic_failed_call(arguments: dict[str, Any]) -> list[dict[str, Any]]:
+    """An Anthropic history with a plan_workflow call and its error reply."""
+    call = {
+        "type": "tool_use",
+        "id": "toolu_failed",
+        "name": "workflow-composer_plan_workflow",
+        "input": arguments,
+    }
+    reply = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_failed",
+        "is_error": True,
+        "content": [{"type": "text", "text": "Error: individuals must be positive"}],
+    }
+    return [
+        {"role": "assistant", "content": [call]},
+        {"role": "user", "content": [reply]},
+    ]
+
+
 async def _run_planning(
     response: str, history: list[MagicMock] | None = None
 ) -> PipelineState:
@@ -787,6 +822,84 @@ class TestPlanFromHistory:
             c for s in first["data_preparation"]["steps"] for c in s["commands"]
         ]
         assert sorted(plan.download_commands) == sorted(commands)
+
+    @pytest.mark.asyncio
+    async def test_failed_call_after_the_plan_keeps_its_populations(self) -> None:
+        gbr = _region_plan(["GBR"], "BRCA1")
+        failed = _anthropic_failed_call({"regions": ["BRCA1"], "populations": ["EUR"]})
+        history = _anthropic_plan_history(gbr) + failed
+
+        state = await _run_planning("Planned BRCA1 in GBR.", history)
+
+        assert state.workflow_plan is not None
+        assert state.workflow_plan.populations == ["GBR"]
+
+    @pytest.mark.asyncio
+    async def test_failed_call_before_the_plan_leaves_its_chromosomes(self) -> None:
+        brca1 = _region_plan(["EUR"], "BRCA1")
+        brca1["parameters_used"]["chromosomes"] = None
+        plan_text = f"## Workflow Plan\n\n```json\n{json.dumps(brca1)}\n```"
+        failed = _google_call(
+            {"chromosomes": ["2"], "populations": ["EUR"]},
+            "Error: plan_workflow failed",
+        )
+        good = _google_call({"regions": ["BRCA1"], "populations": ["EUR"]}, plan_text)
+
+        state = await _run_planning("Planned BRCA1.", failed + good)
+
+        assert state.workflow_plan is not None
+        assert state.workflow_plan.chromosomes == ["17"]
+
+    @pytest.mark.asyncio
+    async def test_named_populations_and_empty_list_raise(self) -> None:
+        gbr = _region_plan(["GBR"], "BRCA1")
+        every = _region_plan([], "BRCA1")
+
+        with pytest.raises(ValueError, match="differ in populations") as exc:
+            await _run_planning("Planned BRCA1.", _google_plan_history(gbr, every))
+
+        assert "GBR" in str(exc.value)
+
+    @pytest.mark.asyncio
+    async def test_repeated_region_passes(self) -> None:
+        twice = _region_plan(["GBR"], "BRCA1", "BRCA1")
+        once = _region_plan(["GBR"], "BRCA1")
+        history = _google_plan_history(twice, once)
+
+        state = await _run_planning("Planned BRCA1.", history)
+
+        assert state.workflow_plan is not None
+        assert state.workflow_plan.chromosomes == ["17"]
+
+    @pytest.mark.asyncio
+    async def test_repeated_population_passes(self) -> None:
+        twice = _region_plan(["GBR", "GBR"], "BRCA1")
+        once = _region_plan(["GBR"], "BRCA1")
+        history = _anthropic_plan_history(twice, once)
+
+        state = await _run_planning("Planned BRCA1.", history)
+
+        assert state.workflow_plan is not None
+        assert state.workflow_plan.populations == ["GBR"]
+
+    @pytest.mark.asyncio
+    async def test_stopped_run_keeps_history_and_usage(self) -> None:
+        state = PipelineState()
+        state.intent_classification = "1000genome"
+        state.add_conversation("user", "Analyse BRCA1 and BRCA2 in EUR")
+        history = _anthropic_plan_history(
+            _region_plan(["EUR"], "BRCA1"), _region_plan(["EUR"], "BRCA2")
+        )
+        mock_agent = _make_mock_agent(_make_mock_llm("Planned.", history))
+
+        with (
+            patch("workflow_conductor.phases.planning.Agent", return_value=mock_agent),
+            pytest.raises(ValueError, match="differ in download commands"),
+        ):
+            await run_planning_phase(state, ConductorSettings())
+
+        assert state.llm_usage["planning"]["tool_calls"] == 2
+        assert state.planner_history
 
 
 class TestRepeatedChromosomes:

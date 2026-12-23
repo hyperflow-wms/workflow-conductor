@@ -126,19 +126,21 @@ def _history_events(llm: Any) -> list[tuple[str, dict[str, Any]] | str]:
 def _check_one_plan(plans: list[dict[str, Any]]) -> None:
     """Raise if two plan_workflow replies differ in commands or populations.
 
-    Order does not matter, and a reply without populations matches any.
+    Both are compared as sets. A reply whose parameters_used names no
+    populations matches any; an empty list means all populations.
     """
-    scopes: list[tuple[list[str], list[str]]] = []
+    scopes: list[tuple[list[str], list[str] | None]] = []
     for plan in plans:
         steps = plan.get("data_preparation", {}).get("steps", [])
-        pops = (plan.get("parameters_used") or {}).get("populations") or []
-        scopes.append(([c for s in steps for c in s.get("commands", [])], list(pops)))
+        pops = (plan.get("parameters_used") or {}).get("populations")
+        cmds = [c for s in steps for c in s.get("commands", [])]
+        scopes.append((cmds, None if pops is None else list(pops)))
     for (cmds1, pops1), (cmds2, pops2) in itertools.combinations(scopes, 2):
         differ = []
-        if sorted(cmds1) != sorted(cmds2):
+        if set(cmds1) != set(cmds2):
             differ.append(("download commands", cmds1, cmds2))
-        if pops1 and pops2 and sorted(pops1) != sorted(pops2):
-            differ.append(("populations", pops1, pops2))
+        if pops1 is not None and pops2 is not None and set(pops1) != set(pops2):
+            differ.append(("populations", pops1 or ["all"], pops2 or ["all"]))
         if differ:
             raise ValueError(
                 "Planning returned two plans that differ in "
@@ -158,16 +160,17 @@ def _extract_plan_data_from_history(llm: Any) -> dict[str, Any]:
     The text that generate_str() returns holds no tool results: the Google
     provider returns only text parts, and the Anthropic provider mixes prose
     with "[Calling tool ...]" lines. This reads the history of either
-    provider for plan_workflow call arguments (chromosomes, populations)
-    and tool reply texts (the plan markdown with embedded JSON). Raises
-    ValueError when two plan_workflow replies differ in their download
-    commands or populations.
+    provider for plan_workflow call arguments and tool reply texts (the
+    plan markdown with embedded JSON). Chromosomes and populations come
+    from the parameters_used of the last plan reply that has it, and from
+    the call arguments only when no plan reply has it. The parsed plan
+    replies are returned under "plans".
     """
     result: dict[str, Any] = {}
     plans: list[dict[str, Any]] = []
     for event in _history_events(llm):
         if isinstance(event, tuple):
-            # Extract plan_workflow args → chromosomes, populations
+            # Extract plan_workflow args → chromosomes, populations, focus
             # (name may be server-prefixed by mcp-agent)
             fc_name, args = event
             if fc_name.endswith("plan_workflow"):
@@ -216,7 +219,18 @@ def _extract_plan_data_from_history(llm: Any) -> dict[str, Any]:
                     len(wf.get("processes", [])),
                 )
 
-    _check_one_plan(plans)
+    # The composer echoes the request in each plan's parameters_used. Take
+    # chromosomes and populations from there rather than from the calls,
+    # which may have failed; null chromosomes leave them to the inference.
+    used = [
+        p["parameters_used"]
+        for p in plans
+        if isinstance(p.get("parameters_used"), dict)
+    ]
+    if used:
+        result["chromosomes"] = list(used[-1].get("chromosomes") or [])
+        result["populations"] = list(used[-1].get("populations") or [])
+    result["plans"] = plans
 
     # Also extract download_commands directly from raw_plan so they're
     # available even when chromosomes are inferred from workflow_json only.
@@ -406,6 +420,8 @@ async def run_planning_phase(
 
     state.add_conversation("assistant", response)
 
+    # The run takes one plan, so the plan_workflow replies must agree.
+    _check_one_plan(history_data["plans"])
     # The workflow analyses one VCF file per chromosome, so each requested
     # region needs a chromosome of its own.
     _check_one_region_per_chromosome(_requested_regions(dp))
